@@ -2,9 +2,11 @@ import feedparser
 import requests
 import os
 import random
+from http.cookies import SimpleCookie
+from urllib.parse import quote
 
-BINANCE_COOKIE = os.getenv("BINANCE_COOKIE")
-CSRF_TOKEN = os.getenv("BINANCE_CSRF")
+BINANCE_COOKIE = os.getenv("BINANCE_COOKIE", "").strip().replace("\n", "").replace("\r", "").strip()
+CSRF_NAMES = {"csrftoken", "csrftoken", "bnc_csrf", "csrf"}
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
 def get_news():
@@ -32,21 +34,61 @@ def translate_to_arabic(text):
         return text
 
 def post_to_binance(content):
+    if not BINANCE_COOKIE or not BINANCE_COOKIE.strip():
+        raise RuntimeError("COOKIE EXPIRED - NEED NEW COOKIE (BINANCE_COOKIE is missing)")
+
+    cookie = SimpleCookie()
+    try:
+        cookie.load(BINANCE_COOKIE)
+    except Exception:
+        cookie = SimpleCookie()
+    token = next((m.value for name, m in cookie.items()
+                  if name.lower() in CSRF_NAMES or "csrf" in name.lower()), None)
+    token = (token or "").strip().replace("\n", "").replace("\r", "").strip()
+
+    session = requests.Session()
+    session.headers.update({"User-Agent": USER_AGENT, "Cookie": BINANCE_COOKIE})
+    if not token:
+        try:
+            page = session.get("https://www.binance.com/en/square/", timeout=20)
+            # Some deployments refresh the anti-CSRF cookie or expose a token header.
+            for name, value in page.cookies.items():
+                if "csrf" in name.lower():
+                    token = value
+                    break
+            if not token:
+                token = next((v for k, v in page.headers.items() if "csrf" in k.lower()), None)
+            token = (token or "").strip().replace("\n", "").replace("\r", "").strip()
+        except requests.RequestException as exc:
+            print(f"CSRF bootstrap failed: {exc}")
+
+    if not token:
+        raise RuntimeError("COOKIE EXPIRED - NEED NEW COOKIE (no CSRF token found; refresh BINANCE_COOKIE)")
+
     url = "https://www.binance.com/bapi/composite/v1/private/square/post/create"
     headers = {
         "User-Agent": USER_AGENT,
         "Cookie": BINANCE_COOKIE,
-        "csrf-token": CSRF_TOKEN,
+        "csrf-token": token,
         "Content-Type": "application/json"
     }
     payload = {
         "content": content,
         "postType": "TEXT"
     }
-    r = requests.post(url, headers=headers, json=payload, timeout=20)
-    print("Status:", r.status_code)
-    print(r.text[:500])
-    return r.status_code == 200
+    r = session.post(url, headers=headers, json=payload, timeout=20)
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+    if not r.ok or not isinstance(data, dict) or data.get("success") is False or data.get("code") not in (None, "000000", 0):
+        raise RuntimeError(f"Binance post failed (HTTP {r.status_code}): {r.text}")
+    result = data.get("data") or {}
+    post_id = result.get("id") or result.get("postId") if isinstance(result, dict) else None
+    post_link = result.get("url") or result.get("link") if isinstance(result, dict) else None
+    post_link = post_link or (f"https://www.binance.com/en/square/post/{quote(str(post_id))}" if post_id else "(link unavailable in Binance response)")
+    print(f"POSTED SUCCESSFULLY {post_link}")
+    return True
 
 def main():
     news = get_news()
@@ -73,8 +115,11 @@ def main():
 
 #Bitcoin #Crypto #News #BinanceSquare #CryptoNews"""
 
-    success = post_to_binance(post)
-    print("Posted!" if success else "Failed!")
+    try:
+        post_to_binance(post)
+    except Exception as exc:
+        print(f"{exc}")
+        raise SystemExit(1)
 
 if __name__ == "__main__":
     main()
