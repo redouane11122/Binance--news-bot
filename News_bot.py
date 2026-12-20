@@ -49,7 +49,13 @@ def get_news():
         candidates.extend(parsed.entries[:10])
     if not candidates:
         raise RuntimeError("No crypto news found in configured RSS feeds")
-    def published_at(entry):`n        try:`n            return parsedate_to_datetime(entry.published).timestamp() if entry.get("published") else 0`n        except (TypeError, ValueError, OverflowError):`n            return 0`n    candidates.sort(key=published_at, reverse=True)
+    def published_at(entry):
+        try:
+            return parsedate_to_datetime(entry.published).timestamp()
+        except:
+            return 0
+
+    candidates.sort(key=published_at, reverse=True)
     return candidates[0]
 
 
