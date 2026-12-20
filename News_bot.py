@@ -1,9 +1,14 @@
 import re
+import os
 import sys
 from email.utils import parsedate_to_datetime
 from html import unescape
 
 import feedparser
+import requests
+
+SQUARE_KEY = os.getenv("SQUARE_KEY") or os.getenv("BINANCE_SQUARE_KEY")
+SQUARE_POST_URL = "https://www.binance.com/bapi/composite/v1/public/pgc/openApi/content/add"
 
 FEEDS = (
     "https://www.coindesk.com/arc/outboundfeeds/rss/",
@@ -49,11 +54,38 @@ def main():
             f"🔗 المصدر | Source: {source}\n\n"
             "#Bitcoin #Crypto #News #BinanceSquare #CryptoNews"
         )
-        print("PUBLIC NEWS DRAFT READY (not published; Square posting requires authentication)")
-        print(post)
+        post_to_square(post)
     except Exception as exc:
         print(f"News fetch failed: {exc}", file=sys.stderr)
         raise SystemExit(1)
+
+
+def post_to_square(content):
+    if not SQUARE_KEY:
+        raise RuntimeError("SQUARE_KEY secret is missing")
+    response = requests.post(
+        SQUARE_POST_URL,
+        headers={
+            "X-Square-OpenAPI-Key": SQUARE_KEY.strip(),
+            "Content-Type": "application/json",
+            "clienttype": "binanceSkill",
+        },
+        json={"contentType": 1, "bodyTextOnly": content},
+        timeout=30,
+    )
+    body = response.text
+    try:
+        result = response.json()
+    except ValueError:
+        raise RuntimeError(f"Binance Square response HTTP {response.status_code}: {body}")
+    if not response.ok or str(result.get("code")) not in {"000000", "0"}:
+        raise RuntimeError(f"Binance Square error HTTP {response.status_code}: {body}")
+    data = result.get("data") or {}
+    post_id = data.get("id") or data.get("postId") if isinstance(data, dict) else None
+    link = data.get("url") or data.get("link") if isinstance(data, dict) else None
+    if not link and post_id:
+        link = f"https://www.binance.com/en/square/post/{post_id}"
+    print(f"POSTED SUCCESSFULLY + {link or 'Binance Square accepted the post; link unavailable'}")
 
 
 if __name__ == "__main__":
