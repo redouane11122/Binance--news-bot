@@ -17,5 +17,4 @@ jobs:
       - name: Run news bot
         run: python News_bot.py
         env:
-          BINANCE_COOKIE: ${{ secrets.BINANCE_COOKIE }}
-          BINANCE_CSRF: ${{ secrets.BINANCE_CSRF }}
+          SQUARE_KEY: ${{ secrets.SQUARE_KEY }}
