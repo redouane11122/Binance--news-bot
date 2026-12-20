@@ -29,19 +29,6 @@ def load_cookie():
     return ascii_header(os.getenv("BINANCE_COOKIE", ""))
 
 
-def csrf_from_cookie(cookie_value):
-    parsed = SimpleCookie()
-    try:
-        parsed.load(cookie_value)
-    except Exception:
-        return ""
-    for name, morsel in parsed.items():
-        normalized = re.sub(r"[^a-z0-9]", "", name.lower())
-        if "csrf" in normalized:
-            return ascii_header(morsel.value)
-    return ""
-
-
 def get_news():
     candidates = []
     for feed_url in FEEDS:
@@ -76,12 +63,36 @@ def translate_to_arabic(text):
 
 def extract_token_from_page(session):
     response = session.get(SQUARE_URL, timeout=20)
+    body = response.text or ""
+    lowered_body = body.lower()
+    login_page = any(marker in lowered_body for marker in ("/login", "log in to your account", "sign in"))
+    if response.status_code in (401, 403) or login_page:
+        raise RuntimeError(f"COOKIE EXPIRED: Square page returned HTTP {response.status_code} or a login page")
+    response.raise_for_status()
+
     for name, value in response.cookies.items():
         if "csrf" in name.lower():
             return ascii_header(value)
+
     for name, value in response.headers.items():
-        if "csrf" in name.lower():
-            return ascii_header(value)
+        if name.lower() == "set-cookie":
+            parsed = SimpleCookie()
+            try:
+                parsed.load(value)
+            except Exception:
+                continue
+            for cookie_name, morsel in parsed.items():
+                if "csrf" in cookie_name.lower():
+                    return ascii_header(morsel.value)
+
+    patterns = (
+        r"(?i)[\"'](?:csrfToken|csrftoken|csrf|_csrf|BNC_CSRF)[\"']\s*[:=]\s*[\"']([^\"']+)[\"']",
+        r"(?i)(?:csrfToken|csrftoken|_csrf|BNC_CSRF)=([^&\"'\s<]+)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, body)
+        if match:
+            return ascii_header(unescape(match.group(1)))
     return ""
 
 
@@ -89,16 +100,15 @@ def post_to_binance(content):
     cookie = load_cookie()
     if not cookie:
         raise RuntimeError("COOKIE EXPIRED: BINANCE_COOKIE is missing")
-    token = csrf_from_cookie(cookie)
+    token = ""
     session = requests.Session()
     session.headers.update({"User-Agent": USER_AGENT, "Cookie": cookie})
+    try:
+        token = extract_token_from_page(session)
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Binance Square bootstrap failed: {exc}") from exc
     if not token:
-        try:
-            token = extract_token_from_page(session)
-        except requests.RequestException as exc:
-            raise RuntimeError(f"COOKIE EXPIRED: could not initialize Binance session: {exc}") from exc
-    if not token:
-        raise RuntimeError("COOKIE EXPIRED: no CSRF token available; refresh BINANCE_COOKIE")
+        raise RuntimeError("Binance Square response did not expose a CSRF token")
 
     response = session.post(
         BINANCE_URL,
