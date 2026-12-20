@@ -1,7 +1,7 @@
 name: Binance News Bot
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 jobs:
@@ -11,8 +11,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
-      - run: pip install feedparser requests
+          python-version: '3.11'
+      - run: pip install requests feedparser
       - run: python News_bot.py
         env:
           BINANCE_COOKIE: ${{ secrets.BINANCE_COOKIE }}
