@@ -51,14 +51,9 @@ def clean_text(value):
 
 
 def translate_to_arabic(text):
-    response = requests.get(
-        "https://api.mymemory.translated.net/get",
-        params={"q": text, "langpair": "en|ar"},
-        timeout=20,
-    )
-    response.raise_for_status()
-    translated = response.json().get("responseData", {}).get("translatedText")
-    return clean_text(translated) if translated else text
+    # Translation service removed: use the original text so external rate limits
+    # can never interrupt publishing.
+    return text
 
 
 def extract_token_from_page(session):
